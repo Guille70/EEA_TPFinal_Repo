@@ -2,6 +2,8 @@
 
 Trabajo Final — **Enfoque Estadístico del Aprendizaje** (Maestría en Data Mining, UBA), 2026.
 
+Repositorio: https://github.com/Guille70/EEA_TPFinal_Repo
+
 > ¿Cómo dar, para *un individuo nuevo*, un rango que contenga su valor real el 95% de las veces, sin depender de que el modelo esté bien especificado?
 
 ## Integrantes
