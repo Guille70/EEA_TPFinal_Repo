@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
+*_cache/
+*_files/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Videos (van a Google Drive, no al repo)
+*.mp4
+*.mov
+*.mkv

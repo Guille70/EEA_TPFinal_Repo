@@ -1,0 +1,366 @@
+---
+title: "Predicción conforme: intervalos de predicción con garantía"
+subtitle: "Enfoque Estadístico del Aprendizaje — Trabajo Final 2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, fig.width = 7.5, fig.height = 3.8)
+```
+
+**Pregunta:** ¿cómo dar, para *un individuo nuevo*, un rango que contenga su valor real el 95% de las veces, sin depender de que el modelo esté bien especificado?
+
+| Parte | Qué muestra | Datos |
+|---|---|---|
+| 1 | Cómo funciona y qué garantiza la predicción conforme | Simulados |
+| 2 | Aplicación: intervalos para el IMC de una persona | NHANES (reales) |
+| 3 | Cuándo falla: dependencia espacial | Simulados en una grilla |
+
+A lo largo del notebook hay **preguntas guía (P1, P2, …)**, las mismas que en la versión de Python. Las respuestas guía están en el guion.
+
+> Este notebook es el equivalente en R del notebook de Python. Como los generadores de números aleatorios son distintos, los números no coinciden exactamente, pero las conclusiones sí.
+
+```{r paquetes}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+ALPHA <- 0.05   # intervalos del 95%
+
+# Colores fijos por método
+COL <- c(lm_normal = "#257de0", glm_gamma = "#f47230", conf_abs = "#00b894", conf_norm = "#f2a600")
+NOMBRE <- c(lm_normal = "lm Normal (clásico)", glm_gamma = "GLM Gamma (paramétrico)",
+            conf_abs = "Conforme |y - ŷ|", conf_norm = "Conforme |y - ŷ| / ŷ")
+theme_set(theme_minimal(base_size = 11) + theme(panel.grid.minor = element_blank()))
+```
+
+## La pieza central: el cuantil conforme
+
+*Split conformal* en 4 pasos:
+
+1. Partir los datos en **entrenamiento** y **calibración**.
+2. Ajustar *cualquier* modelo con entrenamiento.
+3. En calibración, calcular un **score de error** para cada punto, por ejemplo $s_i = |y_i - \hat y_i|$.
+4. Tomar el cuantil $\hat q$ de esos scores en la posición $\lceil (n+1)(1-\alpha) \rceil$. El intervalo para un dato nuevo es $\hat y \pm \hat q$.
+
+**Garantía:** si los datos son *intercambiables* (por ejemplo, i.i.d.), entonces $P(y_{nuevo} \in \text{intervalo}) \ge 1-\alpha$, sin normalidad, sin varianza constante y sin que el modelo sea correcto.
+
+```{r funciones}
+cuantil_conforme <- function(scores, alpha = ALPHA) {
+  # Cuantil con la corrección (n+1) que da la garantía de cobertura
+  scores <- sort(scores)
+  n <- length(scores)
+  k <- ceiling((n + 1) * (1 - alpha))
+  scores[min(k, n)]
+}
+
+cobertura <- function(y, lo, hi) mean(y >= lo & y <= hi)
+```
+
+# Parte 1 — Simulación: qué garantiza y qué no
+
+Simulamos una variable positiva y asimétrica cuya **media y dispersión crecen con x**:
+$$y \mid x \sim \text{Gamma}(\text{forma}=4,\ \text{media}=e^{0.5 + 0.15x})$$
+
+| Método | Cómo se arma | Supuestos |
+|---|---|---|
+| lm Normal | `predict(lm, interval = "prediction")` | Normalidad, varianza constante, media lineal |
+| GLM Gamma | Cuantiles 2.5% y 97.5% de la Gamma ajustada (`qgamma`) | Familia y link correctos |
+| Conforme \|y − ŷ\| | Media del GLM ± cuantil conforme de los errores absolutos | Solo intercambiabilidad |
+| Conforme \|y − ŷ\|/ŷ | Igual, con error relativo: ŷ·(1 ± q̂) | Solo intercambiabilidad |
+
+```{r simulacion}
+set.seed(2026)
+simular <- function(n) {
+  x <- runif(n, 0, 10)
+  media <- exp(0.5 + 0.15 * x)
+  data.frame(x = x, y = rgamma(n, shape = 4, scale = media / 4))
+}
+
+d <- simular(3000)
+tr <- d[1:1500, ]; ca <- d[1501:2250, ]; te <- d[2251:3000, ]   # 50% / 25% / 25%
+
+ggplot(d, aes(x, y)) +
+  geom_point(size = 0.6, alpha = 0.35, colour = "#666666") +
+  stat_function(fun = function(x) exp(0.5 + 0.15 * x), linewidth = 1, colour = "#191919") +
+  labs(title = "Datos simulados: la dispersión crece con x", subtitle = "línea: media verdadera")
+```
+
+```{r cuatro_intervalos}
+cuatro_intervalos <- function(tr, ca, te, formula, yname) {
+  out <- list()
+  # 1) Regresión lineal clásica
+  lm_fit <- lm(formula, data = tr)
+  pr <- predict(lm_fit, newdata = te, interval = "prediction", level = 1 - ALPHA)
+  out$lm_normal <- list(lo = pr[, "lwr"], hi = pr[, "upr"])
+  # 2) GLM Gamma: intervalo paramétrico con los cuantiles de la Gamma ajustada
+  glm_fit <- glm(formula, data = tr, family = Gamma(link = "log"))
+  mu <- predict(glm_fit, newdata = te, type = "response")
+  phi <- summary(glm_fit)$dispersion            # forma = 1/phi
+  out$glm_gamma <- list(lo = qgamma(ALPHA / 2, shape = 1 / phi, scale = mu * phi),
+                        hi = qgamma(1 - ALPHA / 2, shape = 1 / phi, scale = mu * phi))
+  # 3) y 4) Conforme sobre el mismo GLM, calibrando con datos que el modelo no vio
+  mu_ca <- predict(glm_fit, newdata = ca, type = "response")
+  y_ca <- ca[[yname]]
+  q_abs <- cuantil_conforme(abs(y_ca - mu_ca))
+  out$conf_abs <- list(lo = mu - q_abs, hi = mu + q_abs)
+  q_rel <- cuantil_conforme(abs(y_ca - mu_ca) / mu_ca)
+  out$conf_norm <- list(lo = mu * (1 - q_rel), hi = mu * (1 + q_rel))
+  list(intervalos = out, glm = glm_fit, lm = lm_fit)
+}
+
+res1 <- cuatro_intervalos(tr, ca, te, y ~ x, "y")
+data.frame(metodo = NOMBRE[names(res1$intervalos)],
+           cobertura = sapply(res1$intervalos, function(i) cobertura(te$y, i$lo, i$hi)),
+           ancho_medio = sapply(res1$intervalos, function(i) mean(i$hi - i$lo)), row.names = NULL)
+```
+
+**P1.** Los cuatro métodos dan una cobertura total cercana al 95%. ¿Quiere decir que los cuatro son igual de buenos? ¿Qué otra cosa habría que mirar?
+
+```{r condicional}
+set.seed(7)
+d_big <- simular(40000)
+res_b <- cuatro_intervalos(d_big[1:5000, ], d_big[5001:7000, ], d_big[7001:40000, ], y ~ x, "y")
+teb <- d_big[7001:40000, ]
+cond <- lapply(names(res_b$intervalos), function(m) {
+  i <- res_b$intervalos[[m]]
+  data.frame(tramo = floor(teb$x) + 0.5, cubre = teb$y >= i$lo & teb$y <= i$hi) |>
+    group_by(tramo) |> summarise(cobertura = mean(cubre)) |> mutate(metodo = m)
+}) |> bind_rows()
+
+ggplot(cond, aes(tramo, cobertura, colour = metodo)) +
+  geom_hline(yintercept = 0.95, linetype = "dashed") +
+  geom_line(linewidth = 0.8) + geom_point(size = 1.5) +
+  scale_colour_manual(values = COL, labels = NOMBRE, name = NULL) +
+  labs(x = "x (tramos de 1 unidad)", y = "cobertura en el tramo",
+       title = "Cobertura condicional por tramo de x") +
+  theme(legend.position = "bottom")
+```
+
+**P2.** ¿Qué métodos sobrecubren para x chicos y se quedan cortos para x grandes? ¿Por qué pasa eso, si el método conforme "garantiza" el 95%?
+
+**P3.** ¿Qué cambió entre "Conforme |y − ŷ|" y "Conforme |y − ŷ|/ŷ"? ¿Qué rol juega la elección del *score*?
+
+### ¿Y si el modelo no tiene un intervalo "de fábrica"?
+
+Comparamos un intervalo armado con los errores **de entrenamiento** contra uno conforme, con un modelo de k vecinos (k = 3) programado a mano.
+
+```{r knn}
+knn_predict <- function(x_train, y_train, x_new, k = 3) {
+  sapply(x_new, function(x0) mean(y_train[order(abs(x_train - x0))[1:k]]))
+}
+pred_tr <- knn_predict(tr$x, tr$y, tr$x)       # predicción sobre los mismos datos
+pred_ca <- knn_predict(tr$x, tr$y, ca$x)
+pred_te <- knn_predict(tr$x, tr$y, te$x)
+
+q_ingenuo <- unname(quantile(abs(tr$y - pred_tr), 1 - ALPHA))   # errores "de entrenamiento"
+q_conf <- cuantil_conforme(abs(ca$y - pred_ca))         # errores en calibración
+
+data.frame(metodo = c("Ingenuo (errores de entrenamiento)", "Conforme (errores de calibración)"),
+           q = c(q_ingenuo, q_conf),
+           cobertura_test = c(cobertura(te$y, pred_te - q_ingenuo, pred_te + q_ingenuo),
+                              cobertura(te$y, pred_te - q_conf, pred_te + q_conf)))
+```
+
+**P4.** ¿Por qué el intervalo "ingenuo" se queda corto? ¿Qué tiene que ver con el sobreajuste y con lo que vimos de sesgo-varianza?
+
+```{r repeticiones}
+set.seed(11)
+rep_cov <- replicate(300, {
+  dr <- simular(1200)
+  r <- cuatro_intervalos(dr[1:600, ], dr[601:900, ], dr[901:1200, ], y ~ x, "y")$intervalos
+  sapply(r, function(i) cobertura(dr$y[901:1200], i$lo, i$hi))
+})
+ggplot(data.frame(cob = rep_cov["conf_norm", ]), aes(cob)) +
+  geom_histogram(bins = 25, fill = COL["conf_norm"], colour = "white") +
+  geom_vline(xintercept = 0.95, linetype = "dashed") +
+  labs(x = "cobertura observada en test (300 repeticiones, n calibración = 300)", y = "frecuencia",
+       title = "Conforme |y - ŷ|/ŷ: la cobertura varía de muestra en muestra")
+t(apply(rep_cov, 1, function(v) c(media = mean(v), p5 = unname(quantile(v, .05)), p95 = unname(quantile(v, .95)))))
+```
+
+**P5.** La garantía dice "≥ 95%". ¿Por qué en algunas repeticiones la cobertura es 92% o 98%? ¿Qué pasaría con esa dispersión si el conjunto de calibración fuera más grande?
+
+# Parte 2 — Caso real: intervalo de predicción para el IMC de una persona
+
+**Datos:** NHANES (encuesta nacional de salud y nutrición de EE.UU., ciclos 2009-2012), vía el paquete de R `NHANES`. Adultos (≥ 18 años), una fila por persona, sin faltantes (ver `data/preparar_datos.R`).
+
+```{r nhanes}
+nh <- read.csv("../data/nhanes_adultos.csv")
+str(nh)
+summary(nh$BMI)
+```
+
+```{r nhanes_eda, fig.height=3.4}
+p1 <- ggplot(nh, aes(BMI)) + geom_histogram(bins = 50, fill = "#257de0", colour = "white") +
+  labs(x = "IMC (kg/m²)", y = "personas", title = "Distribución del IMC")
+p2 <- ggplot(nh, aes(Age, BMI)) + geom_point(size = 0.5, alpha = 0.25, colour = "#666666") +
+  labs(x = "edad (años)", y = "IMC (kg/m²)", title = "IMC según edad")
+p1; p2
+```
+
+**P6.** ¿Qué forma tiene la distribución del IMC? ¿Por qué eso motiva un GLM Gamma en lugar de una regresión lineal con errores normales?
+
+```{r nhanes_modelos}
+set.seed(1)
+nh <- nh[sample(nrow(nh)), ]           # mezclamos al azar
+n <- nrow(nh)
+tr2 <- nh[1:(n %/% 2), ]
+ca2 <- nh[(n %/% 2 + 1):(3 * n %/% 4), ]
+te2 <- nh[(3 * n %/% 4 + 1):n, ]
+formula2 <- BMI ~ Age + I(Age^2) + Gender + Race1 + PhysActive + Poverty
+
+res2 <- cuatro_intervalos(tr2, ca2, te2, formula2, "BMI")
+summary(res2$glm)$coefficients |> round(4)
+cat("R² de la regresión lineal:", round(summary(res2$lm)$r.squared, 3), "\n")
+```
+
+**P7.** El R² es muy bajo. ¿Qué implica eso para el ancho de *cualquier* intervalo de predicción del IMC con estas variables? ¿Sirve igual el modelo?
+
+```{r nhanes_subgrupos}
+te2$grupo_edad <- cut(te2$Age, c(17, 34, 54, 80), labels = c("18-34", "35-54", "55-80"))
+sub <- lapply(names(res2$intervalos), function(m) {
+  i <- res2$intervalos[[m]]
+  cubre <- te2$BMI >= i$lo & te2$BMI <= i$hi
+  bind_rows(
+    data.frame(grupo = "total", cobertura = mean(cubre)),
+    data.frame(grupo = te2$grupo_edad, cubre) |> group_by(grupo) |> summarise(cobertura = mean(cubre)) |> mutate(grupo = as.character(grupo)),
+    data.frame(grupo = ifelse(te2$Gender == "female", "mujeres", "varones"), cubre) |> group_by(grupo) |> summarise(cobertura = mean(cubre))
+  ) |> mutate(metodo = m, ancho_medio = mean(i$hi - i$lo))
+}) |> bind_rows()
+
+sub |> select(-ancho_medio) |> pivot_wider(names_from = grupo, values_from = cobertura) |>
+  mutate(metodo = NOMBRE[metodo], across(where(is.numeric), \(v) round(v, 3)))
+sub |> distinct(metodo, ancho_medio) |> mutate(metodo = NOMBRE[metodo])
+
+ggplot(filter(sub, grupo != "total"), aes(factor(grupo, c("18-34", "35-54", "55-80", "mujeres", "varones")), cobertura, fill = metodo)) +
+  geom_col(position = position_dodge(0.85), width = 0.8) +
+  geom_hline(yintercept = 0.95, linetype = "dashed") +
+  coord_cartesian(ylim = c(0.85, 1)) +
+  scale_fill_manual(values = COL, labels = NOMBRE, name = NULL) +
+  labs(x = NULL, y = "cobertura en test", title = "NHANES: cobertura por subgrupo") +
+  theme(legend.position = "bottom")
+```
+
+**P8.** En total, todos rondan el 95%. ¿En qué subgrupos aparecen diferencias? ¿Cuál sería la consecuencia práctica (clínica) de un intervalo que cubre menos en un subgrupo?
+
+**P9.** Los intervalos conformes son algo más anchos que el del GLM Gamma. ¿Es un defecto o el "precio" de la garantía?
+
+### Una extensión simple: calibrar por grupo (conforme "Mondrian")
+
+```{r mondrian}
+mu_ca2 <- predict(res2$glm, ca2, type = "response")
+mu_te2 <- predict(res2$glm, te2, type = "response")
+score <- abs(ca2$BMI - mu_ca2) / mu_ca2
+lo_m <- hi_m <- numeric(nrow(te2))
+for (g in c("female", "male")) {
+  q_g <- cuantil_conforme(score[ca2$Gender == g])
+  sel <- te2$Gender == g
+  lo_m[sel] <- mu_te2[sel] * (1 - q_g); hi_m[sel] <- mu_te2[sel] * (1 + q_g)
+  cat(sprintf("%-7s q = %.3f   cobertura = %.3f\n", g, q_g, cobertura(te2$BMI[sel], lo_m[sel], hi_m[sel])))
+}
+cat(sprintf("total   cobertura = %.3f   ancho medio = %.2f\n", cobertura(te2$BMI, lo_m, hi_m), mean(hi_m - lo_m)))
+```
+
+**P10.** ¿Qué cambió en la cobertura por sexo? ¿Qué costo tiene calibrar por grupos si los grupos son chicos?
+
+```{r pacientes}
+pacientes <- data.frame(Age = c(25, 45, 62, 70), Gender = c("female", "male", "female", "male"),
+                        Race1 = c("White", "Mexican", "Black", "White"), PhysActive = c("Yes", "No", "No", "Yes"),
+                        Poverty = c(3.5, 1.2, 2.0, 4.5), BMI = 0)   # BMI = 0 es solo un relleno
+ip <- cuatro_intervalos(tr2, ca2, pacientes, formula2, "BMI")$intervalos
+tabla_p <- pacientes[, 1:5]
+tabla_p$IMC_predicho <- round(predict(res2$glm, pacientes, type = "response"), 1)
+for (m in names(ip)) tabla_p[[NOMBRE[m]]] <- sprintf("[%.1f, %.1f]", ip[[m]]$lo, ip[[m]]$hi)
+tabla_p
+```
+
+**P11.** Para el paciente de 45 años: ¿cómo le explicarían a alguien sin formación estadística qué significa su intervalo? ¿Qué *no* significa?
+
+**P12.** Algunos intervalos conformes empiezan en un IMC de 12-14, valores casi imposibles en adultos. ¿De dónde sale eso (pista: ¿los intervalos son simétricos?) y cómo se podría mejorar?
+
+# Parte 3 — Cuándo falla: datos espaciales
+
+Grilla de 40 × 40 celdas (por ejemplo, píxeles de una imagen satelital). Covariable observada $x$ y respuesta
+$$y = 2 + 1.5\,x + s + \varepsilon$$
+donde $s$ es un campo espacial no observado (autocorrelacionado). **Modelo:** regresión lineal en $x$ + promedio de los residuos de los 8 vecinos de entrenamiento más cercanos.
+
+```{r espacial_campos, fig.height=3.6}
+set.seed(3)
+G <- 40
+coords <- expand.grid(cx = 0:(G - 1), cy = 0:(G - 1))
+D <- as.matrix(dist(coords))                       # distancias entre celdas
+
+campo_gaussiano <- function(rango) {
+  C <- exp(-D / rango) + diag(1e-8, nrow(D))       # covarianza exponencial
+  as.vector(t(chol(C)) %*% rnorm(nrow(D)))
+}
+x_esp <- campo_gaussiano(12)
+s_esp <- campo_gaussiano(6)
+y_esp <- 2 + 1.5 * x_esp + s_esp + rnorm(nrow(D), 0, 0.3)
+
+bind_rows(data.frame(coords, valor = x_esp, capa = "covariable x (observada)"),
+          data.frame(coords, valor = y_esp, capa = "respuesta y")) |>
+  ggplot(aes(cx, cy, fill = valor)) + geom_raster() + facet_wrap(~capa) +
+  scale_fill_distiller(palette = "Blues", direction = 1) + coord_equal() +
+  theme_void() + labs(fill = NULL)
+```
+
+```{r espacial_cobertura}
+modelo_espacial <- function(i_tr, i_pred, k = 8) {
+  fit <- lm.fit(cbind(1, x_esp[i_tr]), y_esp[i_tr])
+  b <- fit$coefficients; resid <- fit$residuals
+  vec <- t(apply(D[i_pred, i_tr, drop = FALSE], 1, function(fila) order(fila)[1:k]))
+  b[1] + b[2] * x_esp[i_pred] + rowMeans(matrix(resid[vec], ncol = k))
+}
+evaluar <- function(i_tr, i_ca, i_te) {
+  q <- cuantil_conforme(abs(y_esp[i_ca] - modelo_espacial(i_tr, i_ca)))
+  mean(abs(y_esp[i_te] - modelo_espacial(i_tr, i_te)) <= q)
+}
+
+# (a) Partición aleatoria de celdas
+perm <- sample(nrow(D))
+cob_aleatoria <- evaluar(perm[1:800], perm[801:1200], perm[1201:1600])
+
+# (b) Cada bloque de 10x10 es test; el resto se reparte en entrenamiento/calibración
+bloque <- (coords$cy %/% 10) * 4 + coords$cx %/% 10
+cob_bloques <- sapply(0:15, function(b) {
+  i_te <- which(bloque == b)
+  resto <- sample(which(bloque != b))
+  corte <- floor(0.67 * length(resto))
+  evaluar(resto[1:corte], resto[(corte + 1):length(resto)], i_te)
+})
+cat(sprintf("Cobertura con partición aleatoria: %.3f\n", cob_aleatoria))
+cat(sprintf("Cobertura por bloque: media %.3f, mín %.2f, máx %.2f\n", mean(cob_bloques), min(cob_bloques), max(cob_bloques)))
+
+data.frame(bx = rep(0:3, 4), by = rep(0:3, each = 4), cob = cob_bloques) |>
+  ggplot(aes(bx, by, fill = cob)) + geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", cob)), size = 3.5) +
+  scale_fill_distiller(palette = "Blues", direction = 1, limits = c(0.6, 1)) +
+  coord_equal() + theme_void() + labs(title = "Cobertura en cada bloque de test", fill = NULL)
+```
+
+**P13.** ¿Por qué con la partición aleatoria la cobertura es ≈ 95% y al predecir un bloque entero cae? Piensen en qué tan lejos están los puntos de calibración de sus vecinos de entrenamiento, comparado con los puntos del centro de un bloque.
+
+**P14.** En su disciplina, ¿qué otros datos violan la intercambiabilidad (series de tiempo, pacientes de otro hospital, otra campaña de muestreo)? ¿Qué se podría hacer (calibrar por bloques espaciales, conforme ponderado, etc.)?
+
+# Resumen (para completar por el grupo)
+
+| | ¿Qué aprendimos? |
+|---|---|
+| Garantía marginal | … |
+| Cobertura condicional y elección del score | … |
+| Modelos sin intervalo propio | … |
+| Caso NHANES | … |
+| Límites (intercambiabilidad) | … |
+
+### Referencias
+
+- Angelopoulos, A. N. & Bates, S. (2023). *Conformal Prediction: A Gentle Introduction*. Foundations and Trends in Machine Learning. (arXiv:2107.07511)
+- Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J. & Wasserman, L. (2018). Distribution-free predictive inference for regression. *JASA*, 113(523).
+- Vovk, V., Gammerman, A. & Shafer, G. (2005). *Algorithmic Learning in a Random World*. Springer.
+- NHANES: Pruim, R. (2015). Paquete de R `NHANES`; datos de CDC / National Center for Health Statistics.
