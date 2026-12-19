@@ -1,28 +1,33 @@
 ---
 title: "¿Qué rango de IMC le damos a una persona?"
-subtitle: "Intervalos de predicción con GLM Gamma y Predicción Conforme · EEA 2026"
+subtitle: "Intervalos de predicción con GLM Gamma y Predicción Conforme"
 author: "Fray · Daiana · Verónica · Guillermo"
 output:
   html_document:
     toc: true
     toc_float: true
     df_print: kable
+    highlight: tango
 ---
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, fig.width = 7.5, fig.height = 3.6)
 ```
 
-**La pregunta:** dados la edad, el sexo, el grupo étnico, la actividad física y el nivel de ingresos de una persona, ¿entre qué valores esperamos que esté su IMC? Queremos un **rango** que acierte un porcentaje de veces que elegimos (por ejemplo, 95 de cada 100). A ese porcentaje de aciertos lo llamamos **cobertura**.
 
-| Parte | Video | Pregunta |
-|---|---|---|
-| 1 | Fray | ¿Cómo arma el rango el GLM Gamma? |
-| 2 | Vero | ¿El GLM Gamma cumple lo que promete? |
-| 3 | Day | ¿Cómo arma el rango la predicción conforme? ¿Cumple? |
-| 4 | Guille | Comparación final: ¿qué garantiza la conforme y qué no? |
+Este documento sigue **las mismas secciones que el planteo** (`docs/EEA_TPFinal_Planteo.pdf`): cada título lleva el mismo número, y cada número que aparece en el planteo sale de una celda de acá. La versión en Python (`EEA_TPFinal_py.ipynb`) tiene la misma estructura y da los mismos números.
 
-Después de cada resultado hay **preguntas guía (P1, P2, …)**, las mismas que en la versión de Python. Los números son idénticos a los de Python, el planteo y las slides.
+| Sección | Qué hay |
+|---|---|
+| 1. El problema | Por qué no alcanza con un número |
+| 2. Objetivos | Qué queremos comparar |
+| 3. Datos | NHANES y la partición entrenamiento / calibración / test |
+| 4. Metodología | 4.1 GLM Gamma · 4.2 Predicción Conforme · 4.3 Cómo comparamos (con su teoría) |
+| 5. Resultados | Una persona, todas las personas de test y por grupo de edad |
+| 6. Interpretación de los resultados | 6.1 Criterios y margen de azar · 6.2 GLM Gamma · 6.3 Predicción conforme |
+| 7. Ventajas, limitaciones y cómo abordarlas | 7.1 GLM Gamma · 7.2 Predicción conforme · 7.3 Cómo abordarlas |
+
+Las celdas de **teoría** (fórmulas) llevan un título que empieza con «Teoría:».
 
 ```{r paquetes}
 library(dplyr)
@@ -34,9 +39,29 @@ theme_set(theme_minimal(base_size = 11) + theme(panel.grid.minor = element_blank
 cobertura <- function(y, lo, hi) mean(y >= lo & y <= hi)   # proporción de IMC reales dentro de su rango
 ```
 
-## Los datos
+***
+# 1. El problema
 
-NHANES (EE.UU., 2009-2012): 4.399 adultos, una fila por persona. El **IMC está medido** en un examen físico.
+Queremos estimar el **índice de masa corporal (IMC)** de una persona a partir de su edad, sexo, grupo étnico, actividad física y nivel de ingresos. Un modelo puede decir «esperamos un IMC de 28», pero personas con el mismo perfil tienen IMC muy distintos. Por eso no alcanza con un número: hace falta un **rango**.
+
+Ese rango se llama **intervalo de predicción**. Es distinto del intervalo de confianza: el de confianza es para el IMC *promedio* de un grupo; el de predicción es para el IMC *de una persona*, y por eso es mucho más ancho. Un intervalo de predicción del 95% es bueno si, de cada 100 personas nuevas, el IMC real de unas 95 cae dentro de su rango. A ese porcentaje lo llamamos **cobertura**.
+
+La regresión lineal arma el rango como predicción ± un margen fijo, suponiendo una campana de Gauss: simétrica y con la misma variabilidad para todos. El IMC no es así (lo vemos en la sección 3): siempre es positivo, tiene cola hacia valores altos y varía más en los grupos con IMC más alto. Por eso partimos del **GLM Gamma** y lo comparamos con la **predicción conforme**.
+
+# 2. Objetivos
+
+**Objetivo general:** comparar dos formas de armar un intervalo de predicción para el IMC de una persona: el GLM Gamma y la predicción conforme.
+
+**Objetivos específicos:**
+- Explicar cómo el GLM Gamma arma los intervalos y cuáles son sus supuestos (sección 4.1).
+- Evaluar con datos reales los rangos: si aciertan el porcentaje pedido, en total y por grupo de edad (sección 5).
+- Explicar cómo funciona la predicción conforme y aplicarla sobre el mismo modelo (sección 4.2).
+- Comparar los dos métodos en cobertura, ancho del rango y garantías (sección 6).
+- Identificar ventajas y limitaciones de ambos métodos (sección 7).
+
+# 3. Datos
+
+**NHANES**, la Encuesta Nacional de Salud y Nutrición de EE.UU. (CDC), ciclos 2009-2012, en la versión del paquete de R `NHANES`. El IMC está **medido** en un examen físico, no autodeclarado. Nos quedamos con **4.399 adultos** (una fila por persona, sin datos faltantes) y seis variables: IMC (lo que queremos predecir), edad, sexo, grupo étnico, actividad física e índice de pobreza. El archivo se arma con `data/preparar_datos.R`.
 
 ```{r datos}
 nh <- read.csv("../data/nhanes_adultos.csv")
@@ -51,7 +76,11 @@ ggplot(nh, aes(Age, BMI)) + geom_point(size = 0.5, alpha = 0.25, colour = GRIS) 
   labs(x = "edad (años)", y = "IMC (kg/m²)", title = "Mucha variación entre personas parecidas")
 ```
 
-**Partición.** Repartimos a las personas según su número de ID (es como sortear, porque el ID no tiene relación con el IMC): **entrenamiento (50%)** para ajustar el modelo, **calibración (25%)** para la predicción conforme y **test (25%)** como "pacientes nuevos".
+**Partición.** Separamos a las personas en tres grupos según su número de identificación (como un sorteo, porque el ID no tiene relación con el IMC):
+
+- **entrenamiento (50%)**: para ajustar los modelos;
+- **calibración (25%)**: la usa solo la predicción conforme, para medir los errores;
+- **test (25%)**: hace de «pacientes nuevos» para comprobar la cobertura de los dos métodos.
 
 ```{r particion}
 resto <- nh$ID %% 4                    # 0 y 1 -> entrenamiento, 2 -> calibración, 3 -> test
@@ -59,50 +88,50 @@ train <- nh[resto <= 1, ]; calib <- nh[resto == 2, ]; test <- nh[resto == 3, ]
 c(nrow(train), nrow(calib), nrow(test))
 ```
 
-# Parte 1 · Video 1 (Fray): el problema y el GLM Gamma
+***
+# 4. Metodología: dos formas de armar el rango
 
-Un modelo puede decir "esperamos un IMC de 28", pero personas con el mismo perfil tienen IMC muy distintos. Necesitamos un **rango**.
+Los dos métodos usan **el mismo modelo** para predecir el IMC esperado de cada persona. Cambia cómo arman el rango alrededor de esa predicción y qué tienen que suponer para que el rango sea correcto.
 
-La regresión lineal arma el rango como predicción ± un margen fijo, suponiendo una campana simétrica. El IMC no es así: siempre es positivo, tiene cola hacia valores altos y varía más cuando es más alto. Por eso usamos un **GLM Gamma**, que tiene tres piezas:
+## 4.1 GLM Gamma
 
-1. **Combinación de las variables**, igual que una regresión.
-2. **Enlace logarítmico:** IMC esperado = e^(combinación). Siempre da positivo, y cada coeficiente se lee como un efecto multiplicativo.
-3. **Distribución Gamma:** el "molde" de cómo se reparten los IMC reales alrededor del esperado: positivos, con cola a la derecha y más dispersos cuanto mayor es el esperado.
+Un modelo lineal generalizado (GLM) tiene tres piezas:
 
-### El GLM Gamma, en fórmulas
+1. Una **combinación de las variables** (edad, sexo, etc.), igual que en la regresión lineal.
+2. Una **función de enlace logarítmica**, que convierte esa combinación en el IMC esperado y hace que siempre sea positivo.
+3. Una **distribución** que describe cómo se reparten los IMC reales alrededor del IMC esperado.
+
+Elegimos la **Gamma** porque, como el IMC, produce solo valores positivos, tiene cola hacia la derecha y se dispersa más cuanto mayor es el valor esperado.
+
+### Teoría: el GLM Gamma en fórmulas
 
 $$Y_i \mid x_i \sim \text{Gamma}(\mu_i,\ \phi), \qquad \log \mu_i = \beta_0 + \beta_1 x_{i1} + \dots + \beta_p x_{ip}$$
 
 $$E(Y_i) = \mu_i, \qquad \text{Var}(Y_i) = \phi\,\mu_i^2, \qquad \frac{\sqrt{\text{Var}(Y_i)}}{E(Y_i)} = \sqrt{\phi}$$
 
 - $Y_i$, $x_i$: el IMC y las variables de la persona $i$.
-- $\mu_i$: su IMC esperado. El log hace que $\mu_i = e^{\beta_0 + \beta_1 x_{i1} + \dots}$ sea siempre positivo.
-- $\phi$: la dispersión. $\text{Var} = \phi\mu^2$ dice que la variabilidad crece con la media; en proporción, todos varían igual ($\sqrt{\phi}$).
-- $\beta$: se estiman por máxima verosimilitud con los datos de entrenamiento.
+- $\mu_i$: su IMC esperado. El log hace que $\mu_i = e^{\beta_0 + \beta_1 x_{i1} + \dots}$ sea siempre positivo (pieza 2).
+- $\phi$: la dispersión. $\text{Var} = \phi\mu^2$ dice que la variabilidad crece con el IMC esperado (pieza 3); en proporción, todos varían igual ($\sqrt{\phi}$).
+- $\beta$: se estiman por máxima verosimilitud con los datos de entrenamiento (pieza 1). Cada $e^{\beta}$ se lee como un efecto multiplicativo.
 
 ```{r glm}
 formula <- BMI ~ Age + I(Age^2) + Gender + Race1 + PhysActive + Poverty
 glm_fit <- glm(formula, data = train, family = Gamma(link = "log"))
+phi <- summary(glm_fit)$dispersion      # dispersión; la forma de la Gamma es 1/phi
 data.frame(coef = coef(glm_fit), efecto_multiplicativo = exp(coef(glm_fit))) |> round(3)
 ```
 
-**P1.** ¿Qué significa que el efecto multiplicativo de "PhysActive = Yes" sea 0,96?
+**Cómo arma el rango:** a cada persona le corresponde su propia curva Gamma, centrada en su IMC esperado. El rango del 95% va del percentil 2,5% al 97,5% de esa curva. No es simétrico: es más largo hacia arriba.
 
-### El rango del GLM Gamma
-
-Para cada persona: el modelo calcula su IMC esperado, y el rango va del percentil (100 − nivel)/2 al (100 + nivel)/2 de su Gamma. Para un rango del 95%, del percentil 2,5 al 97,5.
-
-### El intervalo de predicción paramétrico
+### Teoría: el intervalo de predicción paramétrico
 
 $$\left[\,F^{-1}_{\Gamma}\!\left(\tfrac{\alpha}{2}\right),\ F^{-1}_{\Gamma}\!\left(1-\tfrac{\alpha}{2}\right)\right], \quad \Gamma \text{ con media } \hat\mu_0 = e^{x_0^\top\hat\beta} \text{ y forma } \hat k = 1/\hat\phi$$
 
 - $F^{-1}_\Gamma$: los percentiles de la Gamma de la persona (2,5% y 97,5% para un rango del 95%, $\alpha = 0{,}05$).
-- $\hat\mu_0$, $\hat k$: la media y la forma estimadas, que se "enchufan" como si fueran las verdaderas.
+- $\hat\mu_0$, $\hat k$: la media y la forma estimadas, que se «enchufan» como si fueran las verdaderas.
 - **Supuestos:** que la familia Gamma y el enlace log sean correctos y que $\phi$ sea igual para todos. La cobertura del 95% sale de esos supuestos: si fallan, nada la garantiza.
 
 ```{r rango_gamma}
-phi <- summary(glm_fit)$dispersion      # dispersión; la forma de la Gamma es 1/phi
-
 rango_gamma <- function(mu, nivel = 0.95) {
   a <- 1 - nivel
   list(lo = qgamma(a / 2, shape = 1 / phi, scale = mu * phi),
@@ -115,12 +144,10 @@ mu_dos <- predict(glm_fit, dos, type = "response")
 r_dos <- rango_gamma(mu_dos)
 etiquetas <- sprintf("%s: esperado %.1f, rango [%.1f; %.1f]", c("Mujer, 25, activa", "Mujer, 62, no activa"),
                      mu_dos, r_dos$lo, r_dos$hi)
-
 xx <- seq(8, 60, length.out = 500)
 curvas <- bind_rows(lapply(1:2, function(i) data.frame(
   x = xx, dens = dgamma(xx, shape = 1 / phi, scale = mu_dos[i] * phi), persona = etiquetas[i],
   dentro = xx >= r_dos$lo[i] & xx <= r_dos$hi[i])))
-
 ggplot(curvas, aes(x, dens, colour = persona)) +
   geom_area(data = filter(curvas, dentro), aes(fill = persona), alpha = 0.18, colour = NA, position = "identity") +
   geom_line(linewidth = 1) +
@@ -130,58 +157,23 @@ ggplot(curvas, aes(x, dens, colour = persona)) +
   theme(legend.position = "bottom", legend.direction = "vertical")
 ```
 
-**P2.** ¿Por qué el rango de la segunda persona es más ancho? ¿Por qué ninguno es simétrico alrededor del valor esperado?
+Cada persona tiene su propia curva: la de mayor IMC esperado es más ancha, y ninguna es simétrica.
 
-# Parte 2 · Video 2 (Vero): ¿el GLM Gamma cumple lo que promete?
+**Qué supone:** que la Gamma tiene la forma de los datos reales, como un molde (y que $\phi$ es igual para todos). Si el molde no encaja, el rango no cubre lo que promete.
 
-**"Pedir" un porcentaje** es elegir qué tan seguros queremos estar de que el rango contenga el IMC real. Si pedimos 50%, el rango es angosto y debería acertar en 1 de cada 2 personas; si pedimos 95%, es más ancho y debería acertar en 95 de cada 100.
+## 4.2 Predicción Conforme
 
-```{r gamma_niveles}
-niveles <- c(0.50, 0.80, 0.90, 0.95, 0.99)
-mu_test <- predict(glm_fit, test, type = "response")
-y <- test$BMI
-cob_gamma <- sapply(niveles, function(n) { r <- rango_gamma(mu_test, n); cobertura(y, r$lo, r$hi) })
-data.frame(pedido = sprintf("%.0f%%", 100 * niveles), obtenido_GLM_Gamma = sprintf("%.1f%%", 100 * cob_gamma))
-```
+En vez de suponer un molde, **mide cuánto se equivoca el modelo** con personas que no vio. Se puede usar sobre cualquier modelo; nosotros la aplicamos sobre el mismo GLM Gamma. Son cuatro pasos:
 
-```{r gamma_grafico, fig.width=5, fig.height=4.2}
-ggplot(data.frame(pedido = niveles, obtenido = cob_gamma), aes(pedido, obtenido)) +
-  geom_abline(linetype = "dashed") +
-  geom_line(colour = NARANJA, linewidth = 1) + geom_point(colour = NARANJA, size = 2.5) +
-  coord_equal(xlim = c(0.45, 1), ylim = c(0.45, 1)) +
-  labs(x = "cobertura pedida", y = "cobertura obtenida en test", title = "¿Acierta lo que promete? (GLM Gamma)")
-```
+- **Separar** los datos en entrenamiento y calibración (sección 3).
+- **Ajustar** el modelo con entrenamiento (el GLM de 4.1).
+- **Medir** el error en cada persona de calibración: |IMC real − IMC predicho|.
+- **Cortar:** ordenar esos errores de menor a mayor y tomar el valor **q** que deja al 95% por debajo. El rango de una persona nueva es **predicción ± q**. Como q es el mismo para todos, todos los rangos tienen el mismo ancho; lo que cambia de persona a persona es dónde está centrado.
 
-**P3.** Cuando le pedimos 80%, ¿acierta en 80 de cada 100? ¿Que se pase es bueno o malo?
-
-### ¿Dónde se equivoca?
-
-En un rango del 95% deberían quedar afuera 2,5% por debajo y 2,5% por encima. Y el 95% debería cumplirse en cualquier grupo de edad.
-
-```{r gamma_donde}
-r95 <- rango_gamma(mu_test)
-cat(sprintf("Quedan por debajo del rango: %.1f%%   (debería ser 2,5%%)\n", 100 * mean(y < r95$lo)))
-cat(sprintf("Quedan por encima del rango: %.1f%%   (debería ser 2,5%%)\n", 100 * mean(y > r95$hi)))
-
-grupo_edad <- as.character(cut(test$Age, c(17, 34, 54, 80), labels = c("18-34", "35-54", "55-80")))
-acierta_g <- y >= r95$lo & y <= r95$hi
-tapply(acierta_g, grupo_edad, mean) |> round(3)
-```
-
-**P4.** ¿Qué dice que casi nadie quede por debajo y bastante más gente de lo esperado quede por encima? ¿El "molde" Gamma tiene la forma del IMC real?
-
-**P5.** ¿En qué grupo de edad el rango queda corto? ¿Qué consecuencia clínica tendría usar ese rango con pacientes jóvenes?
-
-# Parte 3 · Video 3 (Day): la predicción conforme
-
-En vez de **suponer** un molde, **medimos** cuánto se equivoca el modelo con personas que no vio (las de calibración). Usamos el mismo GLM de la Parte 1 para predecir; cambia cómo armamos el rango.
-
-**Los 4 pasos:** (1) separar los datos; (2) ajustar el modelo con entrenamiento; (3) medir el error de cada persona de calibración, |IMC real − IMC predicho|; (4) ordenar los errores y tomar **q**, el que deja al porcentaje pedido por debajo. El rango de una persona nueva es **predicción ± q**.
-
-### Primero, a mano con 10 personas
+### Primero, a mano con 10 personas de calibración
 
 ```{r diez}
-diez <- calib[41:50, ]                 # 10 personas de calibración
+diez <- calib[41:50, ]
 diez$IMC_predicho <- round(predict(glm_fit, diez, type = "response"), 1)
 diez$error <- round(abs(diez$BMI - diez$IMC_predicho), 1)
 diez[, c("Age", "Gender", "PhysActive", "BMI", "IMC_predicho", "error")]
@@ -199,17 +191,14 @@ sort(diez$error)
 cat("Para 90% con 10 personas: posición techo(11 x 0,9) = 10 -> q =", cuantil_conforme(diez$error, 0.90), "\n")
 ```
 
-¿Por qué n + 1? Porque la persona nueva es "una más": entre ella y las 10 de calibración son 11. Con pocos datos, esa corrección obliga a tomar el error más grande; con las 1.054 personas de calibración el corte cae cerca del percentil pedido.
+La posición se calcula con n + 1 porque la persona nueva es «una más»: entre ella y las 10 de calibración son 11. Con pocos datos, esa corrección obliga a tomar el error más grande; con las 1.054 personas de calibración, el corte cae cerca del percentil pedido.
 
-**P6.** ¿Por qué hay que medir los errores con personas que el modelo **no** usó para ajustarse?
-
-### Ahora con todas las personas de calibración
+### Con todas las personas de calibración
 
 ```{r errores}
 mu_calib <- predict(glm_fit, calib, type = "response")
 errores <- abs(calib$BMI - mu_calib)
 q <- cuantil_conforme(errores, 0.95)
-
 ggplot(data.frame(error = errores), aes(error)) +
   geom_histogram(bins = 50, fill = VERDE, colour = "white") +
   geom_vline(xintercept = q, linetype = "dashed") +
@@ -217,12 +206,14 @@ ggplot(data.frame(error = errores), aes(error)) +
            label = sprintf("q = %.1f\n95%% de los errores\nquedan a la izquierda", q)) +
   labs(x = "error del modelo |IMC real − IMC predicho| (kg/m²)", y = "personas",
        title = sprintf("Errores en calibración (%d personas)", nrow(calib)))
-cat(sprintf("Rango conforme del 95%%: predicción ± %.1f\n", q))
+cat(sprintf("Rango conforme del 95%%: predicción ± %.1f  (ancho %.1f para todos)\n", q, 2 * q))
 ```
 
-**¿Por qué funciona?** Una persona nueva es "una más" del mismo grupo que las de calibración: su error tiene la misma chance de caer en cualquier lugar del ranking. Si el 95% de los errores de calibración fueron menores que q, la persona nueva tiene un 95% de chance de que el suyo también lo sea. **No supusimos ningún molde.** El único supuesto es que las personas nuevas se parezcan a las de calibración (que sean *intercambiables*).
+**Qué supone:** solo que las personas nuevas se parezcan a las de calibración (que sean *intercambiables*). No hace falta suponer ninguna distribución.
 
-### Intercambiabilidad y teorema de cobertura
+**Por qué alcanza con eso:** si una persona nueva es «una más» del mismo grupo, su error tiene la misma chance de caer en cualquier lugar del ranking de errores de calibración. Si el 95% de esos errores fueron menores que q, la persona nueva tiene un 95% de chance de que el suyo también lo sea. Esto garantiza el 95% **en promedio sobre todas las personas**, no dentro de cada grupo.
+
+### Teoría: intercambiabilidad y teorema de cobertura
 
 **Intercambiabilidad.** Los datos $Z_i = (x_i, Y_i)$ de calibración y el de la persona nueva son intercambiables si su distribución conjunta no cambia al permutarlos:
 
@@ -238,16 +229,70 @@ $$1 - \alpha \;\le\; P\left(Y_{n+1} \in \hat C(X_{n+1})\right) \;\le\; 1 - \alph
 
 **Idea de la prueba:** (1) los $n$ errores de calibración y el de la persona nueva son intercambiables; (2) entonces el error nuevo puede caer en cualquiera de las $n+1$ posiciones del ranking con igual probabilidad; (3) cortar en el $k$-ésimo error lo deja adentro con probabilidad $k/(n+1) \ge 1-\alpha$. De ahí sale el $n+1$.
 
-### ¿Cumple lo que promete?
+## 4.3 Cómo comparamos
 
-```{r conf_niveles}
-cob_conf <- sapply(niveles, function(n) { qn <- cuantil_conforme(errores, n); cobertura(y, mu_test - qn, mu_test + qn) })
-data.frame(pedido = sprintf("%.0f%%", 100 * niveles),
-           obtenido_GLM_Gamma = sprintf("%.1f%%", 100 * cob_gamma),
-           obtenido_conforme = sprintf("%.1f%%", 100 * cob_conf))
+En las personas de test medimos, para los dos métodos:
+
+a. La **cobertura total**: qué porcentaje de personas quedó dentro de su rango.
+b. Si aciertan también a **otros niveles** (pedir 50%, 80%, 90%, 95% y 99%).
+c. La **cobertura por grupo de edad**.
+d. El **ancho medio** del rango: entre dos que cubren igual, es mejor el más angosto.
+
+Para no repetir código, armamos una función que da el rango de cada método para cualquier nivel.
+
+```{r rangos}
+mu_test <- predict(glm_fit, test, type = "response")
+y <- test$BMI
+
+rango_conforme <- function(mu, nivel = 0.95) {
+  qn <- cuantil_conforme(errores, nivel)
+  list(lo = mu - qn, hi = mu + qn)
+}
 ```
 
-```{r conf_grafico, fig.width=5.5, fig.height=4.4}
+***
+# 5. Resultados
+
+### Un ejemplo con una persona
+
+Un varón de 45 años, no activo y de ingresos bajos. Cada método le arma un rango distinto según el porcentaje que pidamos.
+
+```{r ejemplo}
+varon <- data.frame(Age = 45, Gender = "male", Race1 = "Mexican", PhysActive = "No", Poverty = 1.2)
+mu_v <- predict(glm_fit, varon, type = "response")
+cat(sprintf("IMC esperado: %.1f\n", mu_v))
+bind_rows(lapply(c(0.50, 0.80, 0.95), function(n) {
+  g <- rango_gamma(mu_v, n); cf <- rango_conforme(mu_v, n)
+  data.frame(Pedimos = sprintf("%.0f%%", 100 * n),
+             Rango_GLM_Gamma = sprintf("de %.1f a %.1f (ancho %.1f)", g$lo, g$hi, g$hi - g$lo),
+             Rango_prediccion_conforme = sprintf("de %.1f a %.1f (ancho %.1f)", cf$lo, cf$hi, cf$hi - cf$lo))
+}))
+```
+
+**Cómo se cuenta.** El ejemplo de arriba es solo para ese varón. A cada una de las 1.122 personas de test el modelo le calcula su IMC esperado, y cada método arma el rango alrededor de ese valor. Después miramos, persona por persona, si su IMC real cayó dentro del rango que le tocó, y contamos. Si un método está bien calibrado, con rangos del 50% deberían quedar adentro unas 561 de las 1.122 (la mitad).
+
+**Sobre el ancho.** Acá está la diferencia entre los métodos. En la Gamma, cada persona tiene su propio rango, de ancho distinto: más ancho cuanto mayor es su IMC esperado. En la conforme, todos los rangos de un mismo nivel miden lo mismo (2q). Por eso, en la tabla siguiente, el ancho de la Gamma es un promedio y el de la conforme es el mismo para todos.
+
+### Con todas las personas de test
+
+```{r tabla_test}
+niveles <- c(0.50, 0.80, 0.90, 0.95, 0.99)
+bind_rows(lapply(niveles, function(n) {
+  g <- rango_gamma(mu_test, n); cf <- rango_conforme(mu_test, n)
+  ok_g <- sum(y >= g$lo & y <= g$hi); ok_c <- sum(y >= cf$lo & y <= cf$hi)
+  data.frame(Pedimos = sprintf("%.0f%%", 100 * n), Deberian_acertar = round(n * length(y)),
+             GLM_Gamma_acierta = sprintf("%d (%.1f%%)", ok_g, 100 * ok_g / length(y)),
+             Ancho_medio_Gamma = round(mean(g$hi - g$lo), 1),
+             Conforme_acierta = sprintf("%d (%.1f%%)", ok_c, 100 * ok_c / length(y)),
+             Ancho_medio_conforme = round(mean(cf$hi - cf$lo), 1))
+}))
+```
+
+El planteo muestra las filas de 50%, 80% y 95%. El gráfico resume todos los niveles: un método que acierta lo que promete queda sobre la línea punteada.
+
+```{r pedido_obtenido, fig.width=5.5, fig.height=4.6}
+cob_gamma <- sapply(niveles, function(n) { r <- rango_gamma(mu_test, n); cobertura(y, r$lo, r$hi) })
+cob_conf <- sapply(niveles, function(n) { r <- rango_conforme(mu_test, n); cobertura(y, r$lo, r$hi) })
 data.frame(pedido = rep(niveles, 2), obtenido = c(cob_gamma, cob_conf),
            metodo = rep(c("GLM Gamma", "Predicción conforme"), each = length(niveles))) |>
   ggplot(aes(pedido, obtenido, colour = metodo)) +
@@ -258,48 +303,41 @@ data.frame(pedido = rep(niveles, 2), obtenido = c(cob_gamma, cob_conf),
   theme(legend.position = "bottom")
 ```
 
-**P7.** ¿Qué método queda sobre la línea punteada? ¿Por qué uno se pasa y el otro no?
+**Dónde quedan afuera.** En un rango del 95% deberían quedar afuera 2,5% de las personas por debajo y 2,5% por encima.
 
-**P8.** El rango conforme se armó sin suponer ninguna distribución. ¿Qué tuvimos que "pagar" a cambio? (Pista: qué datos usamos para calibrar y no para entrenar.)
-
-# Parte 4 · Video 4 (Guille): comparación final y límites
-
-```{r comparacion}
-lo_c <- mu_test - q; hi_c <- mu_test + q
-acierta_c <- y >= lo_c & y <= hi_c
-data.frame(
-  medida = c("cobertura total", "cobertura 18-34", "cobertura 35-54", "cobertura 55-80", "ancho medio", "límite inferior más bajo"),
-  GLM_Gamma = c(mean(acierta_g), tapply(acierta_g, grupo_edad, mean), mean(r95$hi - r95$lo), min(r95$lo)),
-  Prediccion_conforme = c(mean(acierta_c), tapply(acierta_c, grupo_edad, mean), mean(hi_c - lo_c), min(lo_c)),
-  row.names = NULL) |> mutate(across(where(is.numeric), \(v) round(v, 3)))
+```{r colas}
+g95 <- rango_gamma(mu_test); c95 <- rango_conforme(mu_test)
+lo_g <- g95$lo; hi_g <- g95$hi; lo_c <- c95$lo; hi_c <- c95$hi
+pct <- function(v) sprintf("%.1f%%", 100 * v)
+data.frame(metodo = c("GLM Gamma", "Predicción conforme", "debería ser"),
+           por_debajo = pct(c(mean(y < lo_g), mean(y < lo_c), 0.025)),
+           por_encima = pct(c(mean(y > hi_g), mean(y > hi_c), 0.025)))
 ```
 
-**P9.** La conforme acierta el 95% en total. ¿Lo acierta también en cada grupo de edad? ¿Qué dice eso sobre qué garantiza y qué no?
+### Por grupo de edad, con rangos del 95%
 
-**P10.** ¿Por qué el rango conforme puede bajar hasta un IMC de 9,9? (Pista: ¿es simétrico? ¿El IMC lo es?)
-
-### Qué garantiza: cobertura marginal, no condicional
-
-- **Marginal (garantizada):** $P\left(Y \in \hat C(X)\right) \ge 1 - \alpha$. En promedio sobre todas las personas: es lo que asegura el teorema.
-- **Condicional (no garantizada):** $P\left(Y \in \hat C(X) \mid X = x\right) \ge 1 - \alpha$ para cada $x$. Para cada perfil (por ejemplo, cada edad). Sin supuestos sobre la distribución no se puede garantizar exactamente.
-
-### Una posible mejora: calibrar por grupo de edad
+Agregamos una tercera columna: la conforme **calibrada por edad**, que calcula un q distinto para cada grupo usando solo las personas de calibración de ese grupo (sección 7.3).
 
 ```{r por_edad}
-grupo_calib <- as.character(cut(calib$Age, c(17, 34, 54, 80), labels = c("18-34", "35-54", "55-80")))
+grupos <- c("18-34", "35-54", "55-80")
+edad_test <- as.character(cut(test$Age, c(17, 34, 54, 80), labels = grupos))
+edad_calib <- as.character(cut(calib$Age, c(17, 34, 54, 80), labels = grupos))
 lo_e <- hi_e <- numeric(length(y))
-for (g in c("18-34", "35-54", "55-80")) {
-  q_g <- cuantil_conforme(errores[grupo_calib == g], 0.95)
-  s <- grupo_edad == g
+for (g in grupos) {
+  q_g <- cuantil_conforme(errores[edad_calib == g], 0.95)
+  s <- edad_test == g
   lo_e[s] <- mu_test[s] - q_g; hi_e[s] <- mu_test[s] + q_g
-  cat(sprintf("%s: q = %.1f   cobertura = %.3f\n", g, q_g, cobertura(y[s], lo_e[s], hi_e[s])))
 }
-acierta_e <- y >= lo_e & y <= hi_e
+acierta <- list(`GLM Gamma` = y >= lo_g & y <= hi_g,
+                Conforme = y >= lo_c & y <= hi_c,
+                `Conforme calibrada por edad` = y >= lo_e & y <= hi_e)
+tabla_edad <- sapply(acierta, function(a) tapply(a, edad_test, mean))[grupos, ]
+apply(tabla_edad, 2, pct) |> as.data.frame() |> `rownames<-`(grupos)
+```
 
-data.frame(grupo = rep(c("18-34", "35-54", "55-80"), 3),
-           cobertura = c(tapply(acierta_g, grupo_edad, mean), tapply(acierta_c, grupo_edad, mean), tapply(acierta_e, grupo_edad, mean)),
-           metodo = rep(c("GLM Gamma", "Conforme", "Conforme calibrada por edad"), each = 3)) |>
-  mutate(metodo = factor(metodo, c("GLM Gamma", "Conforme", "Conforme calibrada por edad"))) |>
+```{r por_edad_grafico}
+data.frame(grupo = rep(grupos, 3), cobertura = as.vector(tabla_edad),
+           metodo = factor(rep(colnames(tabla_edad), each = 3), colnames(tabla_edad))) |>
   ggplot(aes(grupo, cobertura, colour = metodo)) +
   geom_hline(yintercept = 0.95, linetype = "dashed") +
   geom_point(size = 3.5, position = position_dodge(0.45)) +
@@ -309,20 +347,96 @@ data.frame(grupo = rep(c("18-34", "35-54", "55-80"), 3),
   theme(legend.position = "bottom")
 ```
 
-**P11.** ¿Qué pasó con los jóvenes al calibrar por edad? ¿Qué costo tiene hacerlo si los grupos son chicos?
+***
+# 6. Interpretación de los resultados
 
-**P12.** La garantía de la conforme supone que los pacientes nuevos se parecen a los de calibración. ¿Qué pasaría si usáramos este modelo con pacientes argentinos, de otro hospital o de otra época?
+## 6.1 Cómo decidimos cuál método es mejor
 
-# Resumen (para completar por el grupo)
+Acertar más no es mejor: cualquiera acierta el 100% con un rango enorme («el IMC está entre 5 y 80»), que no sirve para nada. Por eso usamos tres criterios, en este orden:
 
-| | ¿Qué aprendimos? |
-|---|---|
-| El GLM Gamma (Partes 1 y 2) | … |
-| La predicción conforme (Parte 3) | … |
-| Qué garantiza y qué no (Parte 4) | … |
+- **Que acierte lo que promete**, ni de más ni de menos. Acertar de más quiere decir que el rango es más ancho de lo necesario; acertar de menos es peor: el rango es demasiado angosto y da una falsa seguridad. Una diferencia chica con lo pedido puede deberse al azar de la muestra.
+- **Entre dos que cumplen, el rango más angosto**, porque da más información sobre la persona.
+- **Que haya garantía de antemano**, y no solo que «salga bien» con estos datos.
 
+### Teoría: ¿qué es el «azar» y cómo se calcula?
+
+Las 1.122 personas de test son una muestra. Aunque un método fuera perfecto, no acertaría exactamente el porcentaje pedido: si tirás 100 veces una moneda no salen exactamente 50 caras. La cobertura observada es una proporción, y su variación por azar se mide con el **error estándar**:
+
+$$\text{error estándar} = \sqrt{\frac{p\,(1-p)}{n}}, \qquad p = \text{porcentaje pedido},\ n = 1.122$$
+
+Si el método cumple lo que promete, 95 de cada 100 veces la cobertura observada cae a menos de **dos errores estándar** del porcentaje pedido. Ese es el **margen de azar**. Una diferencia más grande ya no se explica por azar.
+
+Marcamos «en el borde» cuando la diferencia queda a menos de 0,1 puntos del margen.
+
+```{r azar}
+n_test <- length(y)
+veredicto <- function(d, m) if (abs(abs(d) - m) < 0.1) "en el borde" else if (abs(d) < m) "dentro" else "fuera"
+bind_rows(lapply(c(0.50, 0.80, 0.95), function(n) {
+  ee <- 100 * sqrt(n * (1 - n) / n_test); m <- 2 * ee
+  dg <- 100 * (cob_gamma[niveles == n] - n); dc <- 100 * (cob_conf[niveles == n] - n)
+  data.frame(Pedimos = sprintf("%.0f%%", 100 * n), Error_estandar = sprintf("%.2f puntos", ee),
+             Margen_de_azar = sprintf("± %.1f (%.1f%% a %.1f%%)", m, 100 * n - m, 100 * n + m),
+             GLM_Gamma = sprintf("%+.1f → %s", dg, veredicto(dg, m)),
+             Conforme = sprintf("%+.1f → %s", dc, veredicto(dc, m)))
+}))
+```
+
+## 6.2 El GLM Gamma
+
+**No cumple lo que promete.**
+
+- **Al 50% y al 80% acierta de más, fuera del margen de azar:** 55,5% y 84,5%, es decir 5,5 y 4,5 puntos por encima de lo pedido, cuando el azar explica hasta 3,0 y 2,4.
+- **Por qué pasa:** sus rangos son más anchos de lo necesario (8,8 puntos de IMC contra 7,8 de la conforme al 50%; 16,8 contra 15,0 al 80%). Su rango «del 50%» en realidad acierta como uno del 55%: la etiqueta no coincide con lo que entrega.
+- **Al 95% acierta 96,3%**, justo en el borde del margen de azar, con un ancho medio algo menor que la conforme (25,8 contra 26,2). Pero el rango está mal ubicado: deja afuera 0,2% de las personas por debajo y 3,5% por encima, cuando deberían ser 2,5% de cada lado.
+- **La causa** es que el «molde» Gamma no tiene exactamente la forma del IMC real. Y no hay manera de saber de antemano cuánto se va a equivocar: solo se descubre al probarlo.
+
+## 6.3 La predicción conforme
+
+**Cumple lo que promete en todos los niveles.**
+
+- **Acierta lo pedido, dentro del margen de azar:** 49,5%, 80,3% y 95,7%, a 0,5, 0,3 y 0,7 puntos de lo pedido, todas diferencias más chicas que el margen (3,0, 2,4 y 1,3).
+- **Con rangos más angostos o iguales:** al 50% y al 80% sus rangos son más angostos que los de la Gamma (7,8 contra 8,8 y 15,0 contra 16,8); al 95%, casi iguales (26,2 contra 25,8).
+- **Con garantía de antemano:** su acierto está asegurado por el teorema de 4.2, sin suponer ninguna distribución.
+
+Con los tres criterios de 6.1, la predicción conforme es el mejor de los dos métodos.
+
+***
+# 7. Ventajas, limitaciones y cómo abordarlas
+
+## 7.1 GLM Gamma
+
+- **Ventajas:** fácil de interpretar (los $e^{\beta}$ de 4.1); respeta que el IMC es positivo y asimétrico, con rangos más anchos donde el IMC esperado es más alto, y usa todos los datos para ajustar.
+- **Limitaciones:** depende de que la Gamma describa bien los datos; no hay garantía (ver 6.2).
+
+## 7.2 Predicción conforme
+
+- **Ventajas:** acierta lo pedido sin suponer una distribución, con garantía por teorema, y sirve para cualquier modelo.
+- **Limitaciones:**
+  - La garantía es **en promedio**, no por grupo: en los jóvenes los dos métodos aciertan cerca de 92% en vez de 95% (tabla por edad de la sección 5). Es un error «de menos».
+  - Su **ancho fijo** no se adapta a quién varía más.
+  - Sus rangos son **simétricos** y algunos bajan a valores imposibles en un adulto (lo calculamos más abajo).
+  - Reserva un 25% de los datos para calibrar y supone que las personas nuevas se parecen a las de calibración.
+
+### Teoría: cobertura marginal, no condicional
+
+- **Marginal (garantizada):** $P\left(Y \in \hat C(X)\right) \ge 1 - \alpha$. En promedio sobre todas las personas: es lo que asegura el teorema de 4.2.
+- **Condicional (no garantizada):** $P\left(Y \in \hat C(X) \mid X = x\right) \ge 1 - \alpha$ para cada perfil $x$ (por ejemplo, cada edad). Sin supuestos sobre la distribución no se puede garantizar exactamente.
+
+```{r minimo}
+cat(sprintf("Límite inferior más bajo, rango del 95%%:  Gamma %.1f   conforme %.1f\n", min(lo_g), min(lo_c)))
+```
+
+## 7.3 Cómo abordarlas (trabajo futuro, salvo la primera)
+
+- **Calibrar por grupo** (Mondrian): un q por grupo de edad. Es la tercera columna de la tabla por edad de la sección 5: los jóvenes pasan de 92,0% a 94,3%.
+- **Regresión cuantílica conforme** (CQR): estimar con regresión por cuantiles el límite inferior y superior de cada persona y corregirlos con calibración. Da rangos de ancho variable y asimétricos, con la misma garantía.
+- **Conforme normalizada o en escala log:** usar el error relativo, o calibrar sobre log(IMC), para que el rango crezca con la predicción y no baje a valores imposibles.
+- **Mejorar la Gamma:** modelar también la dispersión (gamlss); sigue sin garantía.
+
+***
 ### Referencias
-
-- Angelopoulos, A. N. & Bates, S. (2023). *Conformal Prediction: A Gentle Introduction*. arXiv:2107.07511
-- Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J. & Wasserman, L. (2018). Distribution-free predictive inference for regression. *JASA*, 113(523).
+- Angelopoulos, A. N. y Bates, S. (2023). Conformal Prediction: A Gentle Introduction. *Foundations and Trends in Machine Learning*, 16(4). arXiv:2107.07511.
+- Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J. y Wasserman, L. (2018). Distribution-free predictive inference for regression. *Journal of the American Statistical Association*, 113(523).
+- Romano, Y., Patterson, E. y Candès, E. (2019). Conformalized Quantile Regression. *Advances in Neural Information Processing Systems*, 32.
+- Material de la cátedra: Modelos Lineales Generalizados (Gamma y gamlss) e intervalos de predicción.
 - Pruim, R. (2015). Paquete de R `NHANES`. Datos: CDC / National Center for Health Statistics.
