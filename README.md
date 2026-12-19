@@ -5,46 +5,51 @@ Trabajo Final — **Enfoque Estadístico del Aprendizaje** (Maestría en Data Mi
 
 Repositorio: https://github.com/Guille70/EEA_TPFinal_Repo
 
-> Dados la edad, el sexo, el grupo étnico, la actividad física y el nivel de ingresos de una persona, ¿entre qué valores esperamos que esté su IMC? Comparamos dos formas de armar ese rango: el **GLM Gamma** y la **predicción conforme**, y vemos cuál acierta el porcentaje que promete.
+> Un modelo puede decir «esperamos un IMC de 28», pero personas con el mismo perfil tienen IMC muy distintos: hace falta un **rango**. Comparamos dos formas de armarlo, el **GLM Gamma** y la **predicción conforme**, con datos reales de NHANES.
 
 ## Integrantes
 
-| Nombre | Video |
-|---|---|
-| Fray | 1. El problema y el GLM Gamma |
-| Verónica | 2. ¿El GLM Gamma cumple lo que promete? |
-| Daiana | 3. La predicción conforme |
-| Guillermo | 4. Comparación y límites |
+Fray · Daiana · Verónica · Guillermo
 
 Contacto: _mail@ejemplo.com_
 
 ## Videos
 
-| # | Título | Duración | Link |
-|---|---|---|---|
-| 1 | El problema y el GLM Gamma | ~9 min | _pendiente_ |
-| 2 | ¿El GLM Gamma cumple lo que promete? | ~7,5 min | _pendiente_ |
-| 3 | La predicción conforme | ~10,5 min | _pendiente_ |
-| 4 | Comparación y límites | ~8,5 min | _pendiente_ |
+Son cuatro videos, uno por bloque. Cada bloque sigue las mismas secciones del planteo, la notebook y la presentación.
 
-## Hipótesis
+| # | Bloque | Secciones | Slides | Link |
+|---|---|---|---|---|
+| 1 | El problema y el GLM Gamma | §1 a §4.1 | 1 a 11 | _pendiente_ |
+| 2 | La predicción conforme | §4.2 | 12 a 18 | _pendiente_ |
+| 3 | Cómo comparamos y resultados | §4.3 y §5 | 19 a 26 | _pendiente_ |
+| 4 | Interpretación, ventajas y limitaciones | §6 y §7 | 27 a 35 | _pendiente_ |
 
-1. **H1.** El GLM Gamma respeta la forma del IMC (positivo y asimétrico), pero su cobertura depende de que la distribución Gamma describa bien los datos. Si no la describe, no acierta lo que promete.
-2. **H2.** La predicción conforme acierta la cobertura pedida sin suponer ninguna distribución, pero solo en promedio: no asegura lo mismo dentro de cada grupo.
+## Objetivos
+
+**General:** comparar dos formas de armar un intervalo de predicción para el IMC de una persona: el GLM Gamma y la predicción conforme.
+
+**Específicos:**
+- Explicar cómo el GLM Gamma arma los intervalos y cuáles son sus supuestos (§4.1).
+- Evaluar con datos reales los rangos: si aciertan el porcentaje pedido, en total y por grupo de edad (§5).
+- Explicar cómo funciona la predicción conforme y aplicarla sobre el mismo modelo (§4.2).
+- Comparar los dos métodos en cobertura, ancho del rango y garantías (§6).
+- Identificar ventajas y limitaciones de ambos métodos (§7).
 
 ## Resultados principales
 
-Rangos armados con datos de entrenamiento y calibración, evaluados en 1.122 personas de test:
+Rangos armados con los datos de entrenamiento y calibración, evaluados en 1.122 personas de test:
 
-| | GLM Gamma | Predicción conforme |
-|---|---|---|
-| Cobertura al pedir 50% | 55,5% | 49,5% |
-| Cobertura al pedir 80% | 84,5% | 80,3% |
-| Cobertura al pedir 95% | 96,3% | 95,7% |
-| Cobertura 95%, edad 18-34 | 92,2% | 92,0% |
-| Ancho medio del rango del 95% (IMC) | 25,8 | 26,2 |
+| Pedimos | Deberían acertar | GLM Gamma acierta | Ancho medio Gamma | Conforme acierta | Ancho conforme |
+|---|---|---|---|---|---|
+| 50% | 561 | 623 (55,5%) | 8,8 | 555 (49,5%) | 7,8 |
+| 80% | 898 | 948 (84,5%) | 16,8 | 901 (80,3%) | 15,0 |
+| 95% | 1.066 | 1.081 (96,3%) | 25,8 | 1.074 (95,7%) | 26,2 |
 
-La interpretación completa está en el planteo (`docs/EEA_TPFinal_Planteo.pdf`, sección 6).
+- **GLM Gamma:** acierta de más al 50% y al 80%, fuera del margen de azar; al 95% queda en el borde y con el rango mal ubicado (0,2% afuera por debajo y 3,5% por encima).
+- **Predicción conforme:** acierta lo pedido en todos los niveles, dentro del margen de azar, con rangos más angostos o iguales y con garantía por teorema.
+- **Límite compartido:** en los jóvenes (18 a 34 años) los dos aciertan cerca de 92% en vez de 95%. Calibrar la conforme por grupo de edad lo lleva a 94,3%.
+
+La interpretación completa está en el planteo (`docs/EEA_TPFinal_Planteo.pdf`, secciones 6 y 7).
 
 ## Estructura
 
@@ -52,54 +57,54 @@ La interpretación completa está en el planteo (`docs/EEA_TPFinal_Planteo.pdf`,
 .
 ├── data/
 │   ├── nhanes_adultos.csv        # datos usados (4.399 adultos)
-│   ├── preparar_datos.R          # genera el CSV desde el paquete NHANES
+│   ├── preparar_datos.R          # genera el CSV desde el paquete de R NHANES
 │   └── README.md                 # diccionario de variables y fuente
 ├── notebooks/
-│   ├── EEA_TPFinal_py.ipynb      # versión Python
-│   ├── EEA_TPFinal_R.Rmd         # versión R
-│   └── EEA_TPFinal_R.html        # versión R renderizada
-├── figuras/                      # figuras generadas por los notebooks
+│   └── EEA_TPFinal_py.ipynb      # notebook (Python)
+├── figuras/                      # figuras generadas por la notebook
 ├── docs/
 │   ├── EEA_TPFinal_Planteo.pdf        # planteo del trabajo
-│   ├── EEA_TPFinal_Presentacion.pptx  # slides de los videos
+│   ├── EEA_TPFinal_Presentacion.pptx  # presentación de los videos
 │   └── EEA_TPFinal_GuionVideos.docx   # guion de los videos
 ├── requirements.txt
+├── LICENSE
 └── README.md
 ```
 
-Los dos notebooks hacen lo mismo, en cuatro partes (una por video), y dan **exactamente los mismos números**: la partición en entrenamiento, calibración y test se hace según el ID de cada persona, así no depende del generador aleatorio de cada lenguaje.
+## Contenido de la notebook
 
-## Contenido de los notebooks
+Sigue las mismas secciones que el planteo. Las celdas de teoría llevan un título que empieza con «Teoría:».
 
-| Parte | Video | Qué muestra |
-|---|---|---|
-| 1 | Fray | Los datos, el GLM Gamma (teoría y ajuste) y su intervalo de predicción |
-| 2 | Verónica | Si el GLM Gamma acierta el porcentaje pedido: niveles, colas y grupos de edad |
-| 3 | Daiana | La predicción conforme: paso a paso con 10 personas, teoría (intercambiabilidad y teorema de cobertura) y resultados |
-| 4 | Guillermo | Comparación final, cobertura marginal vs condicional y calibración por grupo de edad |
+| Sección | Qué hay |
+|---|---|
+| 1. El problema | Por qué no alcanza con un número: intervalo de predicción y cobertura |
+| 2. Objetivos | Qué comparamos |
+| 3. Datos | NHANES y la partición en entrenamiento (50%), calibración (25%) y test (25%) |
+| 4. Metodología | 4.1 GLM Gamma · 4.2 Predicción Conforme · 4.3 Cómo comparamos, con su teoría |
+| 5. Resultados | Una persona de ejemplo, todas las personas de test, dónde quedan afuera y por grupo de edad |
+| 6. Interpretación de los resultados | Criterios, margen de azar y veredicto para cada método |
+| 7. Ventajas, limitaciones y cómo abordarlas | Cobertura marginal y condicional, calibración por grupo, CQR y otras mejoras |
+
+La partición en entrenamiento, calibración y test se hace según el ID de cada persona, así los resultados no dependen del generador aleatorio.
 
 ## Cómo correrlo
 
-Clonen el repo o bájenlo como zip (**Code → Download ZIP**) y respeten la estructura de carpetas: los notebooks leen `data/nhanes_adultos.csv` con rutas relativas, así que hay que abrirlos desde la carpeta `notebooks/`.
+Clonen el repo o bájenlo como zip (**Code → Download ZIP**) y respeten la estructura de carpetas: la notebook lee `data/nhanes_adultos.csv` con rutas relativas.
 
-**Python**
 ```bash
 pip install -r requirements.txt
 cd notebooks && jupyter notebook EEA_TPFinal_py.ipynb
 ```
 
-**R** (RStudio)
-```r
-install.packages(c("dplyr", "ggplot2", "rmarkdown"))
-# Abrir notebooks/EEA_TPFinal_R.Rmd y hacer "Knit"
-```
+Si la abren desde VS Code con el repo como carpeta, la primera celda de código se ubica sola en `notebooks/`.
 
-Para ver los resultados sin correr nada: el `.ipynb` ya tiene las salidas guardadas y el `.html` de R se abre en el navegador.
+Para ver los resultados sin correr nada: la notebook ya tiene las salidas guardadas.
 
 ## Referencias
 
-- Angelopoulos, A. N. & Bates, S. (2023). *Conformal Prediction: A Gentle Introduction*. Foundations and Trends in Machine Learning, 16(4). [arXiv:2107.07511](https://arxiv.org/abs/2107.07511)
-- Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J. & Wasserman, L. (2018). Distribution-free predictive inference for regression. *Journal of the American Statistical Association*, 113(523), 1094-1111.
+- Angelopoulos, A. N. y Bates, S. (2023). *Conformal Prediction: A Gentle Introduction*. Foundations and Trends in Machine Learning, 16(4). [arXiv:2107.07511](https://arxiv.org/abs/2107.07511)
+- Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J. y Wasserman, L. (2018). Distribution-free predictive inference for regression. *Journal of the American Statistical Association*, 113(523), 1094-1111.
+- Romano, Y., Patterson, E. y Candès, E. (2019). Conformalized Quantile Regression. *Advances in Neural Information Processing Systems*, 32.
 - Material de la cátedra: Modelos Lineales Generalizados (Gamma y gamlss) e intervalos de predicción.
 - Pruim, R. (2015). `NHANES`: Data from the US National Health and Nutrition Examination Study. Paquete de R. Datos: CDC / National Center for Health Statistics.
 
