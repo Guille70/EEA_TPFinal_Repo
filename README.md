@@ -5,20 +5,22 @@ Trabajo Final — **Enfoque Estadístico del Aprendizaje** (Maestría en Data Mi
 
 Repositorio: https://github.com/Guille70/EEA_TPFinal_Repo
 
-> Un modelo puede decir «esperamos un IMC (índice de masa corporal) de 28», pero personas con el mismo perfil tienen IMC muy distintos: hace falta un **rango**. Comparamos dos formas de armarlo, los **Cuantiles Gamma** y la **Predicción Conforme**, con datos reales de NHANES.
+> Un modelo puede decir «esperamos un IMC (índice de masa corporal) de 28», pero personas con el mismo perfil pueden tener IMC muy distintos: hace falta un **rango**. Comparamos dos formas de armar el rango, los **Cuantiles Gamma** y la **Predicción Conforme**, con datos de NHANES.
+
+
 
 **Cuantiles Gamma** es el intervalo de predicción paramétrico de un GLM Gamma: los cuantiles 2,5% y 97,5% de la Gamma ajustada para cada persona. En el planteo y la notebook figura como «GLM Gamma».
 
 ## Objetivos
 
-**General:** comparar dos formas de armar un intervalo de predicción para el IMC de una persona: los Cuantiles Gamma y la predicción conforme.
+**General:** comparar dos formas de armar un intervalo de predicción para el IMC de una persona: los Cuantiles Gamma y la Predicción Conforme.
 
 **Específicos:**
-- Explicar cómo se arman los intervalos con los cuantiles de un GLM Gamma y cuáles son sus supuestos (§4.1).
-- Evaluar con datos reales los rangos: si aciertan el porcentaje pedido, en total y por grupo de edad (§5).
-- Explicar cómo funciona la predicción conforme y aplicarla sobre el mismo modelo (§4.2).
-- Comparar los dos métodos en cobertura, ancho del rango y garantías (§6).
-- Identificar ventajas y limitaciones de ambos métodos (§7).
+- Explicar cómo se arman los intervalos con los cuantiles de un GLM Gamma y cuáles son sus supuestos.
+- Evaluar con datos reales los rangos: si aciertan el porcentaje pedido, en total y por grupo de edad.
+- Explicar cómo funciona la predicción conforme y aplicarla sobre el mismo modelo.
+- Comparar los dos métodos en cobertura, ancho del rango y garantías.
+- Identificar ventajas y limitaciones de ambos métodos.
 
 ## Resultados principales
 
@@ -34,7 +36,7 @@ Rangos armados con los datos de entrenamiento y calibración, evaluados en 1.122
 - **Predicción conforme:** acierta lo pedido en todos los niveles, dentro del margen de azar, con rangos más angostos o iguales y con garantía por teorema.
 - **Límite compartido:** en los jóvenes (18 a 34 años) los dos aciertan cerca de 92% en vez de 95%. Calibrar la conforme por grupo de edad lo lleva a 94,3%.
 
-La interpretación completa está en el planteo (`docs/EEA_TPFinal_Planteo.pdf`, secciones 6 y 7).
+La interpretación completa está en el planteo (`docs/EEA_TPFinal_Planteo.pdf`).
 
 ## Estructura
 
@@ -81,8 +83,6 @@ cd notebooks && jupyter notebook EEA_TPFinal_py.ipynb
 ```
 
 Si la abren desde VS Code con el repo como carpeta, la primera celda de código se ubica sola en `notebooks/`.
-
-Para ver los resultados sin correr nada: la notebook ya tiene las salidas guardadas.
 
 ## Referencias
 
